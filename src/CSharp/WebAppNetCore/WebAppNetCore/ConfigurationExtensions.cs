@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Configuration;
@@ -149,6 +150,64 @@ namespace WebAppNetCore
         public static string MutualTlsCertificatePassword(this IConfiguration configuration)
         {
             return configuration["OpenIdConnectOptions:MutualTls:CertificatePassword"];
+        }
+
+        /// <summary>
+        /// The host name that the sample connects to for the requests with the client certificate, in place of the host of the
+        /// mtls_endpoint_aliases. Use it when the server has a separate HTTPS binding that requests the client certificate during the
+        /// TLS handshake, which TLS 1.3 needs because it has no renegotiation, but publishes the aliases on its main host name. The
+        /// DPoP proof keeps the alias URL of the discovery document as htu. Empty: the sample connects to the host of the aliases.
+        /// </summary>
+        public static string MutualTlsConnectionHost(this IConfiguration configuration)
+        {
+            const string key = "OpenIdConnectOptions:MutualTls:ConnectionHost";
+            var value = configuration[key];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            value = value.Trim();
+            if (Uri.CheckHostName(value) != UriHostNameType.Dns)
+            {
+                throw InvalidSetting(key, value, "a DNS host name without a scheme, a port, or a path; set the port in MutualTls:ConnectionPort");
+            }
+
+            RequireMutualTls(configuration, key);
+            return value;
+        }
+
+        /// <summary>
+        /// The TCP port that the sample connects to for the requests with the client certificate, in place of the port of the
+        /// mtls_endpoint_aliases. Use it when the separate HTTPS binding that requests the client certificate during the TLS handshake
+        /// has the host name of the aliases and another port. The DPoP proof keeps the alias URL of the discovery document as htu.
+        /// Empty: the sample connects to the port of the aliases.
+        /// </summary>
+        public static int? MutualTlsConnectionPort(this IConfiguration configuration)
+        {
+            const string key = "OpenIdConnectOptions:MutualTls:ConnectionPort";
+            var value = configuration[key];
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            if (!int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port < 1 || port > 65535)
+            {
+                throw InvalidSetting(key, value, "a number from 1 to 65535");
+            }
+
+            RequireMutualTls(configuration, key);
+            return port;
+        }
+
+        private static void RequireMutualTls(IConfiguration configuration, string key)
+        {
+            if (!configuration.UsesMutualTls())
+            {
+                throw new InvalidOperationException(string.Format(
+                    "The setting '{0}' needs mutual TLS: TokenAuthnMethod tls_client_auth or self_signed_tls_client_auth, or MutualTls:UseEndpointAliases true.", key));
+            }
         }
 
         public static string IdTokenDecryptionCertPath(this IConfiguration configuration)
@@ -339,6 +398,8 @@ namespace WebAppNetCore
                 }
             }
 
+            configuration.MutualTlsConnectionHost();
+            configuration.MutualTlsConnectionPort();
             configuration.EnableFaultInjection();
             configuration.AcceptAnyServerCertificate();
             configuration.NonceLength();
@@ -369,7 +430,10 @@ namespace WebAppNetCore
             }
 
             blocks.Add(new KeyValuePair<string, string>("Mutual TLS endpoint aliases (MutualTls)", configuration.UsesMutualTls()
-                ? string.Format("True, certificate from {0}", string.IsNullOrEmpty(configuration.MutualTlsCertificateThumbprint()) ? "file" : "store, thumbprint " + configuration.MutualTlsCertificateThumbprint())
+                ? string.Format("True, certificate from {0}{1}{2}",
+                    string.IsNullOrEmpty(configuration.MutualTlsCertificateThumbprint()) ? "file" : "store, thumbprint " + configuration.MutualTlsCertificateThumbprint(),
+                    configuration.MutualTlsConnectionHost() is { } connectionHost ? ", connection host " + connectionHost : string.Empty,
+                    configuration.MutualTlsConnectionPort() is { } connectionPort ? ", connection port " + connectionPort.ToString(CultureInfo.InvariantCulture) : string.Empty)
                 : "False"));
 
             blocks.Add(new KeyValuePair<string, string>("Pushed authorization requests (PushedAuthorization)", configuration.PushedAuthorization().ToString()));

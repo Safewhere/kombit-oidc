@@ -37,6 +37,41 @@ internal sealed class StubIdentify : HttpMessageHandler
     internal const string MtlsUserInfoEndpoint = Issuer + "/mtls/userinfo.idp";
 
     /// <summary>
+    /// A second host name and a second port of the same Runtime, for MutualTls:ConnectionHost and MutualTls:ConnectionPort: a
+    /// separate HTTPS binding that requests the client certificate during the TLS handshake.
+    /// </summary>
+    internal const string MtlsConnectionHost = "mtls.provider.test";
+    internal const int MtlsConnectionPort = 4433;
+
+    /// <summary>
+    /// The URL with the host, the port, or both of the second binding. The path stays the same.
+    /// </summary>
+    internal static string AtMtlsConnection(string url, string? host, int? port)
+    {
+        var builder = new UriBuilder(url);
+        if (host != null)
+        {
+            builder.Host = host;
+        }
+
+        if (port != null)
+        {
+            builder.Port = port.Value;
+        }
+
+        return builder.Uri.GetLeftPart(UriPartial.Path);
+    }
+
+    /// <summary>
+    /// The URL on the main binding for a URL on the second host name or the second port, because both reach the same Runtime.
+    /// </summary>
+    internal static string AtMainBinding(string url)
+    {
+        var uri = new Uri(url);
+        return uri.Host == MtlsConnectionHost || uri.Port == MtlsConnectionPort ? Domain + uri.AbsolutePath : url;
+    }
+
+    /// <summary>
     /// The header that the test HttpClient for mutual TLS adds in place of the TLS client certificate. Its value is the x5t#S256
     /// value of the certificate.
     /// </summary>
@@ -190,8 +225,8 @@ internal sealed class StubIdentify : HttpMessageHandler
             requests.Add(recorded);
         }
 
-        var endpoint = recorded.Url;
-        if (NormalEndpointsOfAliases.TryGetValue(recorded.Url, out var normalEndpoint))
+        var endpoint = AtMainBinding(recorded.Url);
+        if (NormalEndpointsOfAliases.TryGetValue(endpoint, out var normalEndpoint))
         {
             // Like IIS with SslRequireCert: an mTLS alias rejects a request without a client certificate before Identify sees it.
             if (recorded.Header(ClientCertificateHeader) == null)

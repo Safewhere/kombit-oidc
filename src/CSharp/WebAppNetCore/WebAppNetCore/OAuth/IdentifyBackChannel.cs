@@ -129,13 +129,34 @@ namespace WebAppNetCore.OAuth
 
         /// <summary>
         /// Sends the request, with the client certificate when sendsCertificate is true. With mutual TLS, the protocol trace shows the
-        /// x5t#S256 value of the certificate, or that the request had no certificate.
+        /// x5t#S256 value of the certificate, or that the request had no certificate. With MutualTls:ConnectionHost or
+        /// MutualTls:ConnectionPort, a request with the certificate goes to that host or port, and the protocol trace also shows the URL
+        /// of the discovery document.
         /// </summary>
         public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool sendsCertificate, CancellationToken cancellationToken)
         {
             if (configuration.UsesMutualTls())
             {
                 request.Options.Set(ProtocolTrace.ClientCertificateKey, sendsCertificate ? "x5t#S256 " + clientCertificate.Thumbprint : "(none)");
+            }
+
+            var connectionHost = configuration.MutualTlsConnectionHost();
+            var connectionPort = configuration.MutualTlsConnectionPort();
+            if (sendsCertificate && (connectionHost != null || connectionPort != null))
+            {
+                request.Options.Set(ProtocolTrace.DiscoveryDocumentUrlKey, request.RequestUri.GetLeftPart(UriPartial.Path));
+                var connectionUri = new UriBuilder(request.RequestUri);
+                if (connectionHost != null)
+                {
+                    connectionUri.Host = connectionHost;
+                }
+
+                if (connectionPort != null)
+                {
+                    connectionUri.Port = connectionPort.Value;
+                }
+
+                request.RequestUri = connectionUri.Uri;
             }
 
             var client = httpClientFactory.CreateClient(sendsCertificate ? IdentifyHttpClient.MutualTlsName : IdentifyHttpClient.Name);

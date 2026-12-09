@@ -109,6 +109,8 @@ All keys are in the `OpenIdConnectOptions` section, except the keys that start w
 | `MutualTls:UseEndpointAliases` | `true`, `false`; default `false` | RFC 8705 sections 3 and 5 | The PAR, token, revocation, and introspection requests go to the `mtls_endpoint_aliases` with the client certificate, also with a `TokenAuthnMethod` that is not a mutual-TLS method. Identify then binds the access tokens to the certificate. With `tls_client_auth` or `self_signed_tls_client_auth`, this is always on. |
 | `MutualTls:CertificateThumbprint` | a SHA-1 thumbprint; no default | RFC 8705 section 2 | The client certificate in the store My of the current user or of the local computer. Use it for a key that cannot be exported. Set this setting or `MutualTls:CertificatePath`, not both. |
 | `MutualTls:CertificatePath`, `MutualTls:CertificatePassword` | a PFX file and its password; no default | RFC 8705 section 2 | The client certificate in a PFX file. Keep the password in user secrets. |
+| `MutualTls:ConnectionHost` | a DNS host name; no default | None | The requests with the client certificate go to this host name instead of the host of the `mtls_endpoint_aliases`. The DPoP proofs keep the alias URLs as `htu`. Needs mutual TLS. See [A separate HTTPS binding for the mTLS handshake](#a-separate-https-binding-for-the-mtls-handshake). |
+| `MutualTls:ConnectionPort` | a port from 1 to 65535; no default | None | The requests with the client certificate go to this port instead of the port of the `mtls_endpoint_aliases`. Use it alone or with `MutualTls:ConnectionHost`. The DPoP proofs keep the alias URLs as `htu`. Needs mutual TLS. See [A separate HTTPS binding for the mTLS handshake](#a-separate-https-binding-for-the-mtls-handshake). |
 | `ValidIdTokenSigningAlgorithms` | comma list; empty keeps the library default | FAPI 5.4.1 | The allowed algorithms of the ID token signature. |
 | `Testing:EnableFaultInjection` | `true`, `false`; default `false` | None | Shows the fault lists of [fault injection](#fault-injection). Never `true` for a production client. |
 | `Testing:AcceptAnyServerCertificate` | `true`, `false`; default `false` | None | Accepts every TLS server certificate of Identify and of the sample resource server, also for mutual TLS. Only for a test host with a certificate that the computer does not trust. The sample writes a warning at startup. Never `true` for a production client. Before this setting, a Debug build always accepted every certificate. |
@@ -212,6 +214,41 @@ The Identify connection:
 - The web server must request client certificates at the mTLS aliases. The Identify configuration guide, section "mTLS client authentication", describes the IIS setup.
 
 With `tls_client_auth` or `self_signed_tls_client_auth`, Identify rejects the requests of the client at the normal token, PAR, revocation, and introspection endpoints. The faults `MtlsParAtNormalEndpoint`, `MtlsTokenAtNormalEndpoint`, and `MtlsRefreshAtNormalEndpoint` show this. The normal UserInfo endpoint rejects a certificate-bound access token with HTTP 401 `invalid_token`; the fault `MtlsUserInfoAtNormalEndpoint` shows this.
+
+### A separate HTTPS binding for the mTLS handshake
+
+TLS 1.3 has no renegotiation. A web server can therefore request the client certificate only during the TLS handshake, and that request applies to every URL of the HTTPS binding. When the binding of the Identify host name requests a client certificate, the browser can show a certificate selection dialog at the sign-in. To prevent this, the web server gets a second HTTPS binding, either on a second host name or on a second port of the same host name. Only that binding requests the client certificate. The binding that the browser uses does not request one, so the browser never gets a certificate request.
+
+Identify publishes its `mtls_endpoint_aliases` on its main host name and port. `MutualTls:ConnectionHost` and `MutualTls:ConnectionPort` send the requests with the client certificate to the second binding:
+
+- The sample replaces the host of the alias URL with `MutualTls:ConnectionHost` and the port with `MutualTls:ConnectionPort`. Set one or both. The path stays the same, so the request reaches the same Identify Runtime.
+- The DPoP proof keeps the alias URL of the discovery document as `htu`. Identify compares `htu` with the alias URL on its main host name and port, so the proof is valid.
+- The client assertion is not affected. Use `ClientAssertion:Audience=Issuer`, because the issuer does not change.
+- The requests without the client certificate, for example discovery, JWKS, and the faults that leave the certificate out, go to the host and port of the discovery document.
+- The protocol trace shows the URL of each request and, under "Endpoint in the discovery document", the alias URL.
+
+These settings are for a demo or a test. RFC 9449 section 4.3 requires that `htu` is the URI of the request, and a server that compares `htu` with the host and port of the received request rejects the proof. The complete solution is a server that publishes the aliases on the second binding in `mtls_endpoint_aliases`. Then both settings stay empty.
+
+Example for port 4433 of `identify01.safewhere.local`:
+
+```json
+"OpenIdConnectOptions": {
+  "TokenAuthnMethod": "private_key_jwt",
+  "PushedAuthorization": "Require",
+  "ClientAssertion": { "Audience": "Issuer", "SigningAlgorithm": "PS256" },
+  "DPoP": { "BindAccessTokens": true, "SendDPoPJkt": true, "SendProofToParEndpoint": false, "SigningAlgorithm": "PS256" },
+  "MutualTls": { "UseEndpointAliases": true, "CertificateThumbprint": "<thumbprint>", "ConnectionPort": 4433 }
+}
+```
+
+For a second host name, for example `identify01-mtls.safewhere.local`, set `"ConnectionHost": "identify01-mtls.safewhere.local"` instead.
+
+The web server of Identify needs these settings. Each needs administrator rights:
+
+- For a second host name: a DNS name or a hosts file entry, and a TLS server certificate that includes the name, for example a wildcard certificate. For a second port: a firewall rule for the port when the client runs on another computer.
+- A second HTTPS binding of the IIS site of Identify, with Server Name Indication.
+- Client certificate negotiation on the second binding, for example `netsh http add sslcert hostnameport=<host>:4433 ... clientcertnegotiation=enable`, and no client certificate negotiation on the binding that the browser uses. To allow only TLS 1.3 on the second binding, also add `disabletls12=enable disablelegacytls=enable`.
+- The `location` elements of the Runtime `Web.config` with `sslFlags="Ssl,SslNegotiateCert,SslRequireCert"` at the mTLS aliases. Identify has them. These elements apply to all bindings of the site.
 
 ## The sample resource server (SampleApi)
 

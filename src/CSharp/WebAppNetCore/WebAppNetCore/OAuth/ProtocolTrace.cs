@@ -20,6 +20,12 @@ namespace WebAppNetCore.OAuth
         /// </summary>
         public static readonly HttpRequestOptionsKey<string> ClientCertificateKey = new("WebAppNetCore.ClientCertificate");
 
+        /// <summary>
+        /// The endpoint URL of the discovery document of a request that IdentifyBackChannel sent to MutualTls:ConnectionHost or
+        /// MutualTls:ConnectionPort. The DPoP proof has this URL as htu. The trace shows it.
+        /// </summary>
+        public static readonly HttpRequestOptionsKey<string> DiscoveryDocumentUrlKey = new("WebAppNetCore.DiscoveryDocumentUrl");
+
         private const int MaximumEntries = 50;
         private static readonly JsonSerializerOptions IndentedJson = new JsonSerializerOptions
         {
@@ -67,6 +73,11 @@ namespace WebAppNetCore.OAuth
             IEnumerable<KeyValuePair<string, string>> responseDetails = null)
         {
             var details = new List<KeyValuePair<string, string>> { Detail("Request", request.Method + " " + RedactQuery(request.RequestUri)) };
+            if (request.Options.TryGetValue(DiscoveryDocumentUrlKey, out var discoveryDocumentUrl))
+            {
+                details.Add(Detail("Endpoint in the discovery document", discoveryDocumentUrl));
+            }
+
             if (request.Options.TryGetValue(ClientCertificateKey, out var clientCertificate))
             {
                 details.Add(Detail("TLS client certificate", clientCertificate));

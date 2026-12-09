@@ -71,9 +71,11 @@ internal static class SignInFlow
 
         var browserParameters = QueryHelpers.ParseQuery(location.Query)
             .ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.Ordinal);
-        // With mutual TLS, the pushed request goes to the mTLS alias of the PAR endpoint.
+        // With mutual TLS, the pushed request goes to the mTLS alias of the PAR endpoint, or with MutualTls:ConnectionHost or
+        // MutualTls:ConnectionPort to the alias path on the second binding.
+        var parEndpoints = new[] { StubIdentify.ParEndpoint, StubIdentify.MtlsParEndpoint };
         var parameters = browserParameters.ContainsKey("request_uri")
-            ? factory.Identify.Requests.Last(r => r.Url == StubIdentify.ParEndpoint || r.Url == StubIdentify.MtlsParEndpoint).Form
+            ? factory.Identify.Requests.Last(r => parEndpoints.Contains(StubIdentify.AtMainBinding(r.Url))).Form
             : browserParameters;
         return new AuthorizationRequest(location, browserParameters, parameters);
     }

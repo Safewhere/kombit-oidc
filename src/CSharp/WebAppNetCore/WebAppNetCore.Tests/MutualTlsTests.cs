@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using WebAppNetCore.OAuth;
 using Xunit;
@@ -301,6 +302,125 @@ public sealed class MutualTlsTests : IDisposable
         var page = await SignInFlow.AssertErrorPageAsync(client, response);
         Assert.Contains("The fault MtlsParAtNormalEndpoint needs mutual TLS", SignInFlow.ErrorMessage(page));
         Assert.Empty(factory.Identify.Requests);
+    }
+
+    [Theory]
+    [InlineData(StubIdentify.MtlsConnectionHost, null)]
+    [InlineData(null, StubIdentify.MtlsConnectionPort)]
+    [InlineData(StubIdentify.MtlsConnectionHost, StubIdentify.MtlsConnectionPort)]
+    public async Task WithAConnectionHostOrPortTheRequestsWithTheCertificateGoToTheSecondBindingAndTheDPoPProofsHaveTheAliasUrls(string? host, int? port)
+    {
+        var settings = Settings();
+        SetConnection(settings, host, port);
+        settings["OpenIdConnectOptions:DPoP:BindAccessTokens"] = "true";
+        settings["OpenIdConnectOptions:DPoP:SendProofToParEndpoint"] = "true";
+        using var factory = new TestWebApplicationFactory(settings: settings);
+        using var client = SignInFlow.CreateHttpsClient(factory);
+
+        await SignInFlow.SignInAsync(client, factory);
+
+        var accessToken = (await TestSession.GetAsync(client)).Tokens["access_token"];
+        var exchanges = new[]
+        {
+            (Alias: StubIdentify.MtlsParEndpoint, Method: "POST", AccessToken: (string?)null),
+            (Alias: StubIdentify.MtlsTokenEndpoint, Method: "POST", AccessToken: (string?)null),
+            (Alias: StubIdentify.MtlsUserInfoEndpoint, Method: "GET", AccessToken: (string?)accessToken)
+        };
+        foreach (var exchange in exchanges)
+        {
+            var request = Assert.Single(factory.Identify.RequestsTo(StubIdentify.AtMtlsConnection(exchange.Alias, host, port)));
+            Assert.Equal(certificate.Thumbprint, request.Header(StubIdentify.ClientCertificateHeader));
+            await DPoPProof.ValidateAsync(request.Header("DPoP"), exchange.Method, exchange.Alias, exchange.AccessToken);
+            Assert.Empty(factory.Identify.RequestsTo(exchange.Alias));
+        }
+    }
+
+    [Theory]
+    [InlineData(StubIdentify.MtlsConnectionHost, null, "connection host mtls.provider.test")]
+    [InlineData(null, StubIdentify.MtlsConnectionPort, "connection port 4433")]
+    [InlineData(StubIdentify.MtlsConnectionHost, StubIdentify.MtlsConnectionPort, "connection host mtls.provider.test, connection port 4433")]
+    public async Task WithAConnectionHostOrPortTheTraceShowsTheSecondBindingAndTheEndpointOfTheDiscoveryDocument(string? host, int? port, string description)
+    {
+        var settings = Settings();
+        SetConnection(settings, host, port);
+        using var factory = new TestWebApplicationFactory(settings: settings);
+        using var client = SignInFlow.CreateHttpsClient(factory);
+
+        await SignInFlow.SignInAsync(client, factory);
+
+        var page = await HomePageAsync(client);
+        Assert.Contains(description, page);
+        Assert.Contains("POST " + StubIdentify.AtMtlsConnection(StubIdentify.MtlsParEndpoint, host, port), page);
+        Assert.Contains("Endpoint in the discovery document", page);
+        Assert.Contains(StubIdentify.MtlsParEndpoint, page);
+    }
+
+    [Theory]
+    [InlineData(StubIdentify.MtlsConnectionHost, null)]
+    [InlineData(null, StubIdentify.MtlsConnectionPort)]
+    public async Task WithAConnectionHostOrPortARequestWithoutTheCertificateKeepsTheBindingOfTheDiscoveryDocument(string? host, int? port)
+    {
+        var settings = Settings(faults: true);
+        SetConnection(settings, host, port);
+        using var factory = new TestWebApplicationFactory(settings: settings);
+        using var client = SignInFlow.CreateHttpsClient(factory);
+
+        await SignInFlow.StartAsync(client, factory, WithFault(Fault.MtlsParAtNormalEndpoint));
+
+        var par = Assert.Single(factory.Identify.Requests);
+        Assert.Equal(StubIdentify.ParEndpoint, par.Url);
+        Assert.Null(par.Header(StubIdentify.ClientCertificateHeader));
+    }
+
+    [Theory]
+    [InlineData("https://mtls.provider.test")]
+    [InlineData("mtls.provider.test:443")]
+    [InlineData("mtls.provider.test/runtime")]
+    public void AConnectionHostThatIsNotAHostNameStopsTheApplication(string value)
+    {
+        var settings = Settings();
+        settings["OpenIdConnectOptions:MutualTls:ConnectionHost"] = value;
+        using var factory = new TestWebApplicationFactory(settings: settings);
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains($"'OpenIdConnectOptions:MutualTls:ConnectionHost' has the invalid value '{value}'", exception.ToString());
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("65536")]
+    [InlineData("-4433")]
+    [InlineData("4433.0")]
+    [InlineData("https")]
+    public void AConnectionPortThatIsNotAPortNumberStopsTheApplication(string value)
+    {
+        var settings = Settings();
+        settings["OpenIdConnectOptions:MutualTls:ConnectionPort"] = value;
+        using var factory = new TestWebApplicationFactory(settings: settings);
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains($"'OpenIdConnectOptions:MutualTls:ConnectionPort' has the invalid value '{value}'", exception.ToString());
+    }
+
+    [Theory]
+    [InlineData("OpenIdConnectOptions:MutualTls:ConnectionHost", StubIdentify.MtlsConnectionHost)]
+    [InlineData("OpenIdConnectOptions:MutualTls:ConnectionPort", "4433")]
+    public void AConnectionHostOrPortWithoutMutualTlsStopsTheApplication(string key, string value)
+    {
+        var settings = new Dictionary<string, string?> { [key] = value };
+        using var factory = new TestWebApplicationFactory(settings: settings);
+
+        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains($"'{key}' needs mutual TLS", exception.ToString());
+    }
+
+    private static void SetConnection(Dictionary<string, string?> settings, string? host, int? port)
+    {
+        settings["OpenIdConnectOptions:MutualTls:ConnectionHost"] = host;
+        settings["OpenIdConnectOptions:MutualTls:ConnectionPort"] = port?.ToString(CultureInfo.InvariantCulture);
     }
 
     [Theory]
