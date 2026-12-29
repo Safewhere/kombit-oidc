@@ -11,7 +11,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace WebAppNetCore.OAuth
 {
     /// <summary>
-    /// Completes a sign-in without OpenID Connect (UseOpenIdConnect=false). The token response has no ID token, so the sample
+    /// Completes a sign-in without OpenID Connect (no scope openid). The token response has no ID token, so the sample
     /// does not know the user: the session gets the tokens and no claims of the user.
     /// </summary>
     public static class OAuthSignIn
@@ -32,8 +32,8 @@ namespace WebAppNetCore.OAuth
             if (!string.IsNullOrEmpty(tokenResponse.IdToken))
             {
                 throw new OAuthClientException(
-                    "The token response has an ID token, but UseOpenIdConnect is false, so the sample does not validate it. "
-                    + "Set UseOpenIdConnect to true for an Identify connection with OpenID Connect.");
+                    "The token response has an ID token, but the request had no scope openid, so the sample does not validate it. "
+                    + "Add openid to Scope for an Identify connection with OpenID Connect.");
             }
 
             if (string.IsNullOrEmpty(tokenResponse.AccessToken))

@@ -29,7 +29,7 @@
                     Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 });
 
-        // A session without OpenID Connect (UseOpenIdConnect=false) has no ID token.
+        // A session without OpenID Connect (no scope openid) has no ID token.
         if (idToken != null)
         {
             var idJsonToken = handler.ReadToken((string)idToken) as JwtSecurityToken;

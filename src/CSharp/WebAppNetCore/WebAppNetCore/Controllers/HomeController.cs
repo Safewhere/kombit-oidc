@@ -66,7 +66,7 @@ namespace WebAppNetCore.Controllers
         /// </summary>
         private async Task SetIdentifyEndpointsAsync(ProtocolViewModel protocol)
         {
-            if (!HttpContext.User.Identity.IsAuthenticated || !Configuration.UseOpenIdConnect()
+            if (!HttpContext.User.Identity.IsAuthenticated || !Configuration.UsesOpenIdConnect()
                 || (!Configuration.EnablePostLogout() && !Configuration.EnableSessionManagement()))
             {
                 return;

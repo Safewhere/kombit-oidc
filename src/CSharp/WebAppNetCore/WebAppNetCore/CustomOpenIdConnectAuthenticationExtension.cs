@@ -108,9 +108,9 @@ namespace WebAppNetCore
             connectOptions.TokenValidationParameters.ValidateAudience = true;   // by default, when we don't explicitly set ValidAudience, it is set to ClientId
             connectOptions.TokenValidationParameters.ValidateIssuer = true;
             connectOptions.TokenValidationParameters.ValidIssuer = configuration.ClaimsIssuer();
-            // Read once, with the nonce setting below. A later reload of the settings must not make the two disagree: a sign-in
-            // with OpenID Connect and without a nonce.
-            var useOpenIdConnect = configuration.UseOpenIdConnect();
+            // The scope openid makes the sign-in an OpenID Connect sign-in. Read once, as the scopes above and the nonce setting
+            // below: a later reload of the settings must not make them disagree.
+            var useOpenIdConnect = configuration.UsesOpenIdConnect();
             // The nonce comes back in the ID token, so a sign-in without OpenID Connect sends none.
             connectOptions.ProtocolValidator = new ShortNonceProtocolValidator(configuration.NonceLength())
             {
@@ -173,7 +173,7 @@ namespace WebAppNetCore
                         if (string.IsNullOrEmpty(context.ProtocolMessage.Nonce))
                         {
                             // Without a nonce there is nothing to change, and the result would look like an accepted violation.
-                            throw new OAuthClientException("The fault IdTokenNonceMismatch needs RequireNonce=true and UseOpenIdConnect=true. The sign-in did not start.");
+                            throw new OAuthClientException("The fault IdTokenNonceMismatch needs RequireNonce=true and the scope openid. The sign-in did not start.");
                         }
 
                         // The handler has written the nonce cookie with the first nonce before this event, so Identify gets a nonce
@@ -350,8 +350,8 @@ namespace WebAppNetCore
                     {
                         // Without this check, the handler fails with IDX10000, which does not name the cause.
                         throw new OAuthClientException(
-                            "The token response has no ID token. Check that Scope has openid and that the Identify connection uses OpenID Connect, "
-                            + "or set UseOpenIdConnect to false for a connection without OpenID Connect.");
+                            "The token response has no ID token, but the request had the scope openid. Check that the Identify connection uses "
+                            + "OpenID Connect, or remove openid from Scope for a connection without OpenID Connect.");
                     }
 
                     // Read the Id token header to determine if it is encrypted

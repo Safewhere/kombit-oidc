@@ -6,14 +6,13 @@ using Xunit;
 namespace WebAppNetCore.Tests;
 
 /// <summary>
-/// The sign-in without OpenID Connect (UseOpenIdConnect=false), and the checks that keep it apart from the sign-in with it.
+/// The sign-in without OpenID Connect (requested scopes without openid), and the checks that keep it apart from the sign-in with it.
 /// </summary>
 public sealed class OAuthSignInTests
 {
-    private static Dictionary<string, string?> WithoutOpenIdConnect(string scope = "") => new()
+    private static Dictionary<string, string?> WithoutOpenIdConnect() => new()
     {
-        ["OpenIdConnectOptions:UseOpenIdConnect"] = "false",
-        ["OpenIdConnectOptions:Scope"] = scope
+        ["OpenIdConnectOptions:Scope"] = ""
     };
 
     private static Dictionary<string, string?> WithoutOpenIdConnectWithParAndDPoP()
@@ -86,7 +85,7 @@ public sealed class OAuthSignInTests
         Assert.DoesNotContain("Id Token", page);
         Assert.Contains("Signed in with OAuth 2.0.", page);
         Assert.DoesNotContain("Hello,", page);
-        Assert.Contains("OpenID Connect (UseOpenIdConnect)</td><td><code>False", page);
+        Assert.Contains("OpenID Connect (the scope openid)</td><td><code>False", page);
         Assert.DoesNotContain("ID token algorithms", page);
         Assert.Contains("Sign-in without OpenID Connect: The session has the tokens and no claims of the user", page);
         Assert.DoesNotContain("id_token_hint", page);
@@ -243,7 +242,7 @@ public sealed class OAuthSignInTests
     }
 
     [Theory]
-    [InlineData(Fault.IdTokenNonceMismatch, "The fault IdTokenNonceMismatch needs RequireNonce=true and UseOpenIdConnect=true. The sign-in did not start.")]
+    [InlineData(Fault.IdTokenNonceMismatch, "The fault IdTokenNonceMismatch needs RequireNonce=true and the scope openid. The sign-in did not start.")]
     [InlineData(Fault.ExtraBrowserParameter, "The fault ExtraBrowserParameter needs a scope in Scope or in SampleApi:Scopes. The sign-in did not start.")]
     public async Task AFaultThatNeedsANonceOrAScopeDoesNotStartTheSignIn(Fault fault, string expectedMessage)
     {
@@ -265,7 +264,6 @@ public sealed class OAuthSignInTests
     {
         var settings = new Dictionary<string, string?>
         {
-            ["OpenIdConnectOptions:UseOpenIdConnect"] = useOpenIdConnect ? "true" : "false",
             ["OpenIdConnectOptions:Scope"] = useOpenIdConnect ? "openid" : "",
             ["OpenIdConnectOptions:PushedAuthorization"] = "Require",
             ["OpenIdConnectOptions:EnableSessionManagement"] = "true"
@@ -296,7 +294,25 @@ public sealed class OAuthSignInTests
 
         var page = await client.GetStringAsync("/");
 
-        Assert.Contains("UseOpenIdConnect is false, but ResponseType is not code.", page);
+        Assert.Contains("The requested scopes do not have openid, but ResponseType is not code.", page);
+    }
+
+    [Fact]
+    public async Task TheScopeOpenIdAmongTheScopesOfTheSampleApiMakesTheSignInOpenIdConnect()
+    {
+        var settings = WithoutOpenIdConnect();
+        settings["SampleApi:BaseUrl"] = StubSampleApi.BaseUrl;
+        settings["SampleApi:Scopes"] = "openid sample-api.read";
+        using var factory = new TestWebApplicationFactory(settings: settings);
+        using var client = SignInFlow.CreateHttpsClient(factory);
+
+        var page = await client.GetStringAsync("/");
+        var request = await SignInFlow.SignInAsync(client, factory);
+
+        Assert.Contains("OpenID Connect (the scope openid)</td><td><code>True", page);
+        Assert.Equal("openid sample-api.read", request.Parameters["scope"]);
+        Assert.True(request.Parameters.ContainsKey("nonce"), "The request has no nonce.");
+        Assert.True((await TestSession.GetAsync(client)).Tokens.ContainsKey("id_token"), "The session has no ID token.");
     }
 
     [Fact]
@@ -309,7 +325,7 @@ public sealed class OAuthSignInTests
         using var callback = await SignInFlow.CompleteAsync(client, factory, request);
 
         var message = SignInFlow.ErrorMessage(await SignInFlow.AssertErrorPageAsync(client, callback));
-        Assert.StartsWith("The token response has an ID token, but UseOpenIdConnect is false", message);
+        Assert.StartsWith("The token response has an ID token, but the request had no scope openid", message);
         Assert.Empty((await TestSession.GetAsync(client)).Tokens);
     }
 
@@ -341,45 +357,8 @@ public sealed class OAuthSignInTests
         using var callback = await SignInFlow.CompleteAsync(client, factory, request);
 
         var message = SignInFlow.ErrorMessage(await SignInFlow.AssertErrorPageAsync(client, callback));
-        Assert.StartsWith("The token response has no ID token.", message);
-        Assert.Contains("set UseOpenIdConnect to false", message);
+        Assert.StartsWith("The token response has no ID token, but the request had the scope openid.", message);
+        Assert.Contains("remove openid from Scope", message);
         Assert.Empty((await TestSession.GetAsync(client)).Tokens);
-    }
-
-    [Fact]
-    public async Task WithOpenIdConnectAnEmptyScopeGetsAWarningAndNoScopeParameter()
-    {
-        using var factory = new TestWebApplicationFactory(settings: new Dictionary<string, string?> { ["OpenIdConnectOptions:Scope"] = "" });
-        using var client = SignInFlow.CreateHttpsClient(factory);
-
-        var page = await client.GetStringAsync("/");
-        var request = await SignInFlow.StartAsync(client, factory);
-
-        Assert.Contains("UseOpenIdConnect is true, but the requested scopes do not have openid.", page);
-        Assert.False(request.Parameters.ContainsKey("scope"), "The request has a scope.");
-        Assert.True(request.Parameters.ContainsKey("nonce"));
-    }
-
-    [Fact]
-    public async Task WithoutOpenIdConnectTheScopeOpenIdGetsAWarning()
-    {
-        using var factory = CreateFactory(WithoutOpenIdConnect(scope: "openid"));
-        using var client = SignInFlow.CreateHttpsClient(factory);
-
-        var page = await client.GetStringAsync("/");
-
-        Assert.Contains("UseOpenIdConnect is false, but the requested scopes have openid.", page);
-    }
-
-    [Fact]
-    public void AnInvalidUseOpenIdConnectValueStopsTheApplication()
-    {
-        var settings = WithoutOpenIdConnect();
-        settings["OpenIdConnectOptions:UseOpenIdConnect"] = "no";
-        using var factory = new TestWebApplicationFactory(settings: settings);
-
-        var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-
-        Assert.Contains("'OpenIdConnectOptions:UseOpenIdConnect' has the invalid value 'no'", exception.ToString());
     }
 }
