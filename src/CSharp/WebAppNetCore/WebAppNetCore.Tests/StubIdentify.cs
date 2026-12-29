@@ -111,6 +111,11 @@ internal sealed class StubIdentify : HttpMessageHandler
     internal bool SignIdTokens { get; set; } = true;
 
     /// <summary>
+    /// Whether the default token response has an ID token. A connection without OpenID Connect issues none.
+    /// </summary>
+    internal bool IssueIdTokens { get; set; } = true;
+
+    /// <summary>
     /// The nonce of an ID token for a code that was not registered with RegisterCode.
     /// </summary>
     internal string? Nonce { get; set; }
@@ -281,9 +286,13 @@ internal sealed class StubIdentify : HttpMessageHandler
             ["access_token"] = accessToken,
             ["token_type"] = jkt == null ? "Bearer" : "DPoP",
             ["expires_in"] = 300,
-            ["id_token"] = IssueIdToken(nonce, code == null ? SessionId : "session-" + code),
             ["refresh_token"] = RefreshToken
         };
+        if (IssueIdTokens)
+        {
+            body["id_token"] = IssueIdToken(nonce, code == null ? SessionId : "session-" + code);
+        }
+
         return Json(HttpStatusCode.OK, body);
     }
 

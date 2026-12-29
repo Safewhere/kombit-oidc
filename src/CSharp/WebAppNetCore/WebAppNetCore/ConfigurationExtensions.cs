@@ -34,6 +34,34 @@ namespace WebAppNetCore
                 .Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
+        /// <summary>
+        /// The scopes of the authorization request: OpenIdConnectOptions:Scope, and the scopes of the sample API when
+        /// SampleApi:BaseUrl has a value. The list can be empty.
+        /// </summary>
+        public static IReadOnlyList<string> RequestedScopes(this IConfiguration configuration)
+        {
+            var scopes = (configuration.Scope() ?? string.Empty)
+                .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .ToList();
+            if (!string.IsNullOrEmpty(configuration.SampleApiBaseUrl()))
+            {
+                scopes.AddRange(configuration.SampleApiScopes());
+            }
+
+            return scopes.Distinct(StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>
+        /// Whether the sign-in uses OpenID Connect: the requested scopes have openid (OpenID Connect Core section 3.1.2.1). The
+        /// request then has a nonce (with RequireNonce), and the token response must have an ID token. Without openid, the
+        /// sign-in is OAuth 2.0 only, for an Identify connection without OpenID Connect: the request has no nonce, the token
+        /// response must have no ID token, and the session has the tokens and no claims of the user.
+        /// </summary>
+        public static bool UsesOpenIdConnect(this IConfiguration configuration)
+        {
+            return configuration.RequestedScopes().Contains("openid", StringComparer.Ordinal);
+        }
+
         public static string ClientId(this IConfiguration configuration)
         {
             return configuration["OpenIdConnectOptions:ClientId"];
@@ -445,9 +473,18 @@ namespace WebAppNetCore
                 blocks.Add(new KeyValuePair<string, string>("DPoP proof algorithm (DPoP:SigningAlgorithm)", configuration.DPoPSigningAlgorithm()));
             }
 
-            var algorithms = configuration.ValidIdTokenSigningAlgorithms();
-            blocks.Add(new KeyValuePair<string, string>("ID token algorithms (ValidIdTokenSigningAlgorithms)",
-                algorithms.Length == 0 ? "library default" : string.Join(", ", algorithms)));
+            if (configuration.UsesOpenIdConnect())
+            {
+                blocks.Add(new KeyValuePair<string, string>("OpenID Connect (the scope openid)", "True"));
+                var algorithms = configuration.ValidIdTokenSigningAlgorithms();
+                blocks.Add(new KeyValuePair<string, string>("ID token algorithms (ValidIdTokenSigningAlgorithms)",
+                    algorithms.Length == 0 ? "library default" : string.Join(", ", algorithms)));
+            }
+            else
+            {
+                blocks.Add(new KeyValuePair<string, string>("OpenID Connect (the scope openid)", "False: OAuth 2.0 only, without a nonce and an ID token"));
+            }
+
             if (configuration.EnableFaultInjection())
             {
                 blocks.Add(new KeyValuePair<string, string>("Fault injection (Testing:EnableFaultInjection)", "True"));
@@ -476,10 +513,17 @@ namespace WebAppNetCore
                 warnings.Add("DPoP:SendProofToParEndpoint has no effect, because PushedAuthorization is Disable.");
             }
 
-            if (configuration.EnableSessionManagement() && configuration.PushedAuthorization() != PushedAuthorizationBehavior.Disable)
+            // Without OpenID Connect, the home page has no session check iframe.
+            if (configuration.UsesOpenIdConnect() && configuration.EnableSessionManagement()
+                && configuration.PushedAuthorization() != PushedAuthorizationBehavior.Disable)
             {
                 warnings.Add("EnableSessionManagement sends a direct authorization request from the session check iframe. "
                     + "It fails when the Identify connection has RequirePushedAuthorizationRequests=true.");
+            }
+
+            if (!configuration.UsesOpenIdConnect() && !string.Equals(configuration.ResponseType(), "code", StringComparison.Ordinal))
+            {
+                warnings.Add("The requested scopes do not have openid, but ResponseType is not code. Without OpenID Connect, the sample supports only the response type code.");
             }
 
             return warnings;

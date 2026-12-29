@@ -61,11 +61,13 @@ namespace WebAppNetCore.Controllers
 
         /// <summary>
         /// Sets the end-session and check-session URLs from the discovery document, after the issuer check of IdentifyMetadata.
-        /// Only a signed-in user sees the post logout form and the session check frames.
+        /// Only a signed-in user sees the post logout form and the session check frames, and only with OpenID Connect: both need
+        /// the ID token or its session state.
         /// </summary>
         private async Task SetIdentifyEndpointsAsync(ProtocolViewModel protocol)
         {
-            if (!HttpContext.User.Identity.IsAuthenticated || (!Configuration.EnablePostLogout() && !Configuration.EnableSessionManagement()))
+            if (!HttpContext.User.Identity.IsAuthenticated || !Configuration.UsesOpenIdConnect()
+                || (!Configuration.EnablePostLogout() && !Configuration.EnableSessionManagement()))
             {
                 return;
             }

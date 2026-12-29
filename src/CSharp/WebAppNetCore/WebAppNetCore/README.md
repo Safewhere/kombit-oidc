@@ -172,6 +172,33 @@ The client keys:
 
 The redirect URI is `https://<host>:<port>/signin-oidc`. It must use HTTPS, because the guide sets `AllowHttpRedirect=false`.
 
+## OAuth 2.0 without OpenID Connect
+
+FAPI 2.0 is a profile of OAuth 2.0. OpenID Connect is its way to return the identifier of the user (section 5.3.2.3), so a client that only calls an API can leave it out. The scope `openid` makes a request an OpenID Connect request, so the sample has no separate setting: when the requested scopes do not have `openid`, the sign-in is OAuth 2.0 only, for an Identify connection with `UseAsOpenIdConnect=false`. The other building blocks work as with OpenID Connect.
+
+```json
+"OpenIdConnectOptions": {
+  "Scope": ""
+}
+```
+
+The home page shows the result in the building blocks, in the row "OpenID Connect (the scope openid)".
+
+Without the scope `openid`:
+
+- The authorization request has no nonce, also with `RequireNonce=true`, because the nonce comes back in the ID token.
+- The request has the scopes of `Scope` and, when `SampleApi:BaseUrl` has a value, the scopes of the sample API. Without a scope, the request has no `scope` parameter.
+- The token response must have an access token and no ID token. The sample does not validate an ID token here, so a response with an ID token stops the sign-in.
+- The sign-in does not call UserInfo. The session has the tokens and no claims of the user, and the home page shows only the access token.
+- The session of the sample ends when the access token of the sign-in expires, as its `expires_in` says. A refresh does not extend the session. A token response with an `expires_in` of 0 or less stops the sign-in. Without `expires_in`, the session has the lifetime of the cookie.
+- `ResponseType` must be `code`. The home page warns about another value.
+- **Sign out** ends only the session of the sample, because the end-session endpoint belongs to OpenID Connect. The session of the user at Identify stays. `EnablePostLogout` and `EnableSessionManagement` have no effect.
+- **Refresh access token**, **Introspect access token**, **Revoke access token**, and the calls of the sample API work as with OpenID Connect. **Call UserInfo** stays on the home page, so that you can see the response of Identify to an access token without `openid`.
+
+With the scope `openid`, a token response without an ID token stops the sign-in with a message that names the scope.
+
+An Identify connection either uses OpenID Connect or does not. Set `Scope` to match the connection; [Combinations that cannot succeed](#combinations-that-cannot-succeed) lists the results of the other two combinations.
+
 ## Mutual TLS (RFC 8705)
 
 FAPI 2.0 allows mTLS as the client authentication instead of `private_key_jwt` (section 5.3.2.1 item 6), and mTLS as the sender binding of the access tokens instead of DPoP (section 5.3.2.1 item 5). The sample supports both:
@@ -305,6 +332,8 @@ The sample sends what the settings say, so that you can see the Identify respons
 | Mutual TLS | The client certificate is not in `ClientJwks` | `invalid_client` at the mTLS aliases. |
 | Mutual TLS | The web server does not trust the client certificate | HTTP 403 from the web server, or a failed TLS handshake. |
 | Mutual TLS | A discovery document without `mtls_endpoint_aliases` | The sample stops the request with an error and sends nothing. |
+| `Scope` without `openid` | `UseAsOpenIdConnect=true` | `invalid_scope`. |
+| `Scope` with `openid` | `UseAsOpenIdConnect=false` | `unauthorized_client` at PAR: the connection does not support OpenID Connect requests. |
 
 ## The home page
 
@@ -324,7 +353,7 @@ With `Testing:EnableFaultInjection=true`, the sign-in, UserInfo, Refresh, Intros
 | Fault | Action | Change | Expected Identify result |
 |---|---|---|---|
 | `SkipPar` | Sign in | A direct authorization request, also when PAR is on | `invalid_request` when the connection requires PAR |
-| `ExtraBrowserParameter` | Sign in | `scope` next to `request_uri` in the browser request (GET with PAR only; otherwise the sign-in does not start) | An error response (verify) |
+| `ExtraBrowserParameter` | Sign in | `scope` next to `request_uri` in the browser request (GET with PAR and a configured scope only; otherwise the sign-in does not start) | An error response (verify) |
 | `AssertionAudienceArray` | Sign in | Client assertion `aud` as a JSON array | `invalid_client` with `clientAssertion.audience=issuer` |
 | `AssertionFutureIat` | Sign in | Client assertion `iat` 120 seconds in the future | `invalid_client` when `clientJwt.clockSkewInSeconds` is below 120 |
 | `ParProofKeyMismatch` | Sign in | A PAR proof of another key than `dpop_jkt` | `invalid_request` |
@@ -332,7 +361,7 @@ With `Testing:EnableFaultInjection=true`, the sign-in, UserInfo, Refresh, Intros
 | `WrongDPoPKey` | Sign in | A token proof of a new key | `invalid_grant` for a bound code |
 | `WrongHtu` | Sign in | A token proof with the authorization endpoint as `htu` | `invalid_dpop_proof` |
 | `SmallDPoPKey` | Sign in | A token proof of an RSA 1024 key | `invalid_dpop_proof` |
-| `RedeemCodeTwice` | Sign in | A second redemption after a successful one | `invalid_grant` for the second. Identify then revokes the tokens of the first redemption (RFC 6749 section 4.1.2), so the sign-in stops at UserInfo with `invalid_token`. With a server that does not revoke them, the sign-in continues and the trace shows the second response |
+| `RedeemCodeTwice` | Sign in | A second redemption after a successful one | `invalid_grant` for the second. Identify then revokes the tokens of the first redemption (RFC 6749 section 4.1.2), so the sign-in stops at UserInfo with `invalid_token`. Without the scope `openid`, the sign-in does not call UserInfo, so **Call UserInfo** shows the revocation. With a server that does not revoke them, the sign-in continues and the trace shows the second response |
 | `BearerAtUserInfo` | Call UserInfo | The Bearer scheme with a DPoP-bound token | HTTP 401 `invalid_token` |
 | `MissingAth` | Call UserInfo | A proof without `ath` | HTTP 401 `invalid_dpop_proof` |
 | `ReplayDPoPProof` | Call UserInfo | The same proof in two calls | HTTP 401 `invalid_dpop_proof` for the second call |
@@ -458,14 +487,14 @@ Signed in, the home page also has **Introspect access token** (RFC 7662) and **R
 | 5.3.3.1-10 trusted issuer | `ClaimsIssuer` in the application configuration |
 | 5.3.3.1-11 issuer consistency | The discovered issuer must equal `ClaimsIssuer` |
 | 5.3.3.1-12 initiation protection | POST sign-in with an antiforgery token; the correlation cookie binds the flow to the browser |
-| 5.3.3.1-13 least privileges | `Scope=openid`; the scopes of the sample API only when `SampleApi:BaseUrl` has a value |
+| 5.3.3.1-13 least privileges | `Scope=openid`, or no `openid` for a connection without OpenID Connect; the scopes of the sample API only when `SampleApi:BaseUrl` has a value |
 | 5.3.3.2-1 code grant | `ResponseType=code` |
 | 5.3.3.2-2 PAR | `PushedAuthorization=Require` |
 | 5.3.3.2-3 S256 | Always |
 | 5.3.3.2-4 fresh bound challenge | Always; a new verifier for each flow, protected in `state` |
 | 5.3.3.2-5 response issuer | Always; the RFC 9207 check |
 | 5.3.3.2-6 browser parameters | `PushedAuthorization=Require`; only `client_id` and `request_uri` |
-| 5.3.3.2-7 nonce length | Always; 43 characters |
+| 5.3.3.2-7 nonce length | 43 characters; no nonce without the scope `openid` |
 | 5.4.1 algorithms | `ClientAssertion:SigningAlgorithm=PS256`, `DPoP:SigningAlgorithm=PS256`, `ValidIdTokenSigningAlgorithms=PS256`; RSA 2048 keys |
 
 ## Limitations
@@ -475,3 +504,4 @@ Signed in, the home page also has **Introspect access token** (RFC 7662) and **R
 - The sample resource server `SampleApi` accepts only DPoP-bound access tokens. It rejects certificate-bound access tokens, so a client with mutual TLS and without DPoP can use only Identify UserInfo, at its mTLS alias. The replay store of the API is in memory, for one instance.
 - Identify compares the TLS client certificate with the `x5c` certificates of the client JWKS, also for `tls_client_auth`. It does not use the subject registration of RFC 8705 section 2.1.2 (`tls_client_auth_subject_dn` and the SAN parameters).
 - OIDC session management does not work together with a connection that requires PAR.
+- Without the scope `openid`, the sample does not know the user, and **Sign out** does not end the session of the user at Identify.

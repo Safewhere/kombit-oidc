@@ -99,26 +99,23 @@ namespace WebAppNetCore
             }
 
             connectOptions.AuthenticationMethod = configuration.AuthorizationEndpointMethod();
-            var scopes = configuration.Scope()
-                .Split(new char[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
             connectOptions.Scope.Clear();
-            foreach (var scope in scopes)
+            foreach (var scope in configuration.RequestedScopes())
             {
                 connectOptions.Scope.Add(scope);
-            }
-
-            if (!string.IsNullOrEmpty(configuration.SampleApiBaseUrl()))
-            {
-                foreach (var scope in configuration.SampleApiScopes().Where(scope => !connectOptions.Scope.Contains(scope)))
-                {
-                    connectOptions.Scope.Add(scope);
-                }
             }
 
             connectOptions.TokenValidationParameters.ValidateAudience = true;   // by default, when we don't explicitly set ValidAudience, it is set to ClientId
             connectOptions.TokenValidationParameters.ValidateIssuer = true;
             connectOptions.TokenValidationParameters.ValidIssuer = configuration.ClaimsIssuer();
-            connectOptions.ProtocolValidator = new ShortNonceProtocolValidator(configuration.NonceLength()) { RequireNonce = configuration.RequireNonce() };
+            // The scope openid makes the sign-in an OpenID Connect sign-in. Read once, as the scopes above and the nonce setting
+            // below: a later reload of the settings must not make them disagree.
+            var useOpenIdConnect = configuration.UsesOpenIdConnect();
+            // The nonce comes back in the ID token, so a sign-in without OpenID Connect sends none.
+            connectOptions.ProtocolValidator = new ShortNonceProtocolValidator(configuration.NonceLength())
+            {
+                RequireNonce = configuration.RequireNonce() && useOpenIdConnect
+            };
             var validIdTokenSigningAlgorithms = configuration.ValidIdTokenSigningAlgorithms();
             if (validIdTokenSigningAlgorithms.Length > 0)
             {
@@ -151,6 +148,13 @@ namespace WebAppNetCore
                             "The fault " + session.SignInFault + " needs AuthorizationEndpointMethod GET and a pushed authorization request. The sign-in did not start.");
                     }
 
+                    if (session.SignInFault == Fault.ExtraBrowserParameter && context.Options.Scope.Count == 0)
+                    {
+                        // The fault would add a scope parameter without a value, which counts as omitted (RFC 6749 section 3.1),
+                        // and the result would look like an accepted violation.
+                        throw new OAuthClientException("The fault ExtraBrowserParameter needs a scope in Scope or in SampleApi:Scopes. The sign-in did not start.");
+                    }
+
                     if (session.SignInFault == Fault.ReplayParAssertionAtToken
                         && (configuration.TokenAuthnMethod() != "private_key_jwt" || !Pushes(configuration, metadata)))
                     {
@@ -169,7 +173,7 @@ namespace WebAppNetCore
                         if (string.IsNullOrEmpty(context.ProtocolMessage.Nonce))
                         {
                             // Without a nonce there is nothing to change, and the result would look like an accepted violation.
-                            throw new OAuthClientException("The fault IdTokenNonceMismatch needs RequireNonce=true. The sign-in did not start.");
+                            throw new OAuthClientException("The fault IdTokenNonceMismatch needs RequireNonce=true and the scope openid. The sign-in did not start.");
                         }
 
                         // The handler has written the nonce cookie with the first nonce before this event, so Identify gets a nonce
@@ -185,6 +189,12 @@ namespace WebAppNetCore
                         {
                             context.ProtocolMessage.Parameters["dpop_jkt"] = session.DPoPKey.Thumbprint;
                         }
+                    }
+
+                    if (string.IsNullOrEmpty(context.ProtocolMessage.Scope))
+                    {
+                        // A parameter without a value counts as omitted (RFC 6749 section 3.1), so the request has no scope parameter.
+                        context.ProtocolMessage.RemoveParameter(OpenIdConnectParameterNames.Scope);
                     }
 
                     context.Options.AuthenticationMethod = configuration.AuthorizationEndpointMethod();
@@ -329,34 +339,45 @@ namespace WebAppNetCore
                         }
                     }
 
-                    // Read the Id token header to determine if it is encrypted
-                    var idToken = tokenResponse.IdToken;
-                    if (!string.IsNullOrEmpty(idToken))
+                    if (!useOpenIdConnect)
                     {
-                        var handler = new JsonWebTokenHandler();
-                        var jwt = handler.ReadJsonWebToken(idToken);
-                        if (OpenIdConnectHelper.IdTokenEncryptedResponseAlgs.Contains(jwt.Alg) ||
-                           OpenIdConnectHelper.IdTokenEncryptedResponseEnc.Contains(jwt.Enc))
-                        {
-                            // Load certificate from store or file (for demo only)
-                            var cert = GetDecryptionCertificate(configuration);
-                            if (cert == null || !cert.HasPrivateKey)
-                            {
-                                throw new InvalidOperationException("Decryption certificate is not configured or does not have a private key.");
-                            }
-                            var encryptionCredentials = new X509EncryptingCredentials(cert, jwt.Alg, jwt.Enc);
-                            idToken = OpenIdConnectHelper.DecryptToken(idToken, encryptionCredentials);
+                        OAuthSignIn.Complete(context, tokenResponse, session);
+                        return;
+                    }
 
-                            context.Options.TokenValidationParameters.TokenDecryptionKey = new X509SecurityKey(cert);
-                            context.Options.TokenValidationParameters.CryptoProviderFactory = new IdentifyCryptoProviderFactory();
-                        }
+                    var idToken = tokenResponse.IdToken;
+                    if (string.IsNullOrEmpty(idToken))
+                    {
+                        // Without this check, the handler fails with IDX10000, which does not name the cause.
+                        throw new OAuthClientException(
+                            "The token response has no ID token, but the request had the scope openid. Check that the Identify connection uses "
+                            + "OpenID Connect, or remove openid from Scope for a connection without OpenID Connect.");
+                    }
 
-                        // extract id token and save the sid claim
-                        var sidClaim = handler.ReadJsonWebToken(idToken).Claims.FirstOrDefault(c => c.Type == OpenIdConnectConstants.SessionId);
-                        if (sidClaim != null)
+                    // Read the Id token header to determine if it is encrypted
+                    var handler = new JsonWebTokenHandler();
+                    var jwt = handler.ReadJsonWebToken(idToken);
+                    if (OpenIdConnectHelper.IdTokenEncryptedResponseAlgs.Contains(jwt.Alg) ||
+                       OpenIdConnectHelper.IdTokenEncryptedResponseEnc.Contains(jwt.Enc))
+                    {
+                        // Load certificate from store or file (for demo only)
+                        var cert = GetDecryptionCertificate(configuration);
+                        if (cert == null || !cert.HasPrivateKey)
                         {
-                            OpenIdConnectHelper.LiveSessions[sidClaim.Value] = true;
+                            throw new InvalidOperationException("Decryption certificate is not configured or does not have a private key.");
                         }
+                        var encryptionCredentials = new X509EncryptingCredentials(cert, jwt.Alg, jwt.Enc);
+                        idToken = OpenIdConnectHelper.DecryptToken(idToken, encryptionCredentials);
+
+                        context.Options.TokenValidationParameters.TokenDecryptionKey = new X509SecurityKey(cert);
+                        context.Options.TokenValidationParameters.CryptoProviderFactory = new IdentifyCryptoProviderFactory();
+                    }
+
+                    // extract id token and save the sid claim
+                    var sidClaim = handler.ReadJsonWebToken(idToken).Claims.FirstOrDefault(c => c.Type == OpenIdConnectConstants.SessionId);
+                    if (sidClaim != null)
+                    {
+                        OpenIdConnectHelper.LiveSessions[sidClaim.Value] = true;
                     }
 
                     // The handler validates and saves the tokens of this response: access_token, id_token, refresh_token, token_type, and expires_at.
