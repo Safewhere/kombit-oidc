@@ -381,6 +381,14 @@ namespace WebAppNetCore.Controllers
         [HttpGet]
         public IActionResult SignOut()
         {
+            if (!configuration.UseOpenIdConnect())
+            {
+                // The end-session endpoint belongs to OpenID Connect, so the sample ends only its own session. The session of
+                // the user at Identify stays.
+                var signedOutUrl = Url.Action(nameof(SignedOut), "Account");
+                return SignOut(new AuthenticationProperties { RedirectUri = signedOutUrl }, CookieAuthenticationDefaults.AuthenticationScheme);
+            }
+
             var callbackUrl = Url.Action(nameof(SignedOutCallback), "Account", values: null, protocol: Request.Scheme);
             var properties = new AuthenticationProperties { RedirectUri = callbackUrl };
             return SignOut(properties,

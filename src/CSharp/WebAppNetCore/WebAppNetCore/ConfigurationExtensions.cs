@@ -34,6 +34,23 @@ namespace WebAppNetCore
                 .Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
+        /// <summary>
+        /// The scopes of the authorization request: OpenIdConnectOptions:Scope, and the scopes of the sample API when
+        /// SampleApi:BaseUrl has a value. The list can be empty.
+        /// </summary>
+        public static IReadOnlyList<string> RequestedScopes(this IConfiguration configuration)
+        {
+            var scopes = (configuration.Scope() ?? string.Empty)
+                .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .ToList();
+            if (!string.IsNullOrEmpty(configuration.SampleApiBaseUrl()))
+            {
+                scopes.AddRange(configuration.SampleApiScopes());
+            }
+
+            return scopes.Distinct(StringComparer.Ordinal).ToList();
+        }
+
         public static string ClientId(this IConfiguration configuration)
         {
             return configuration["OpenIdConnectOptions:ClientId"];
@@ -258,6 +275,16 @@ namespace WebAppNetCore
         }
 
         /// <summary>
+        /// The sign-in uses OpenID Connect; default true. The request has a nonce (with RequireNonce), and the token response must
+        /// have an ID token. False is OAuth 2.0 only, for an Identify connection without OpenID Connect: the request has no nonce,
+        /// the token response must have no ID token, and the session has the tokens and no claims of the user.
+        /// </summary>
+        public static bool UseOpenIdConnect(this IConfiguration configuration)
+        {
+            return ParseBool(configuration, "OpenIdConnectOptions:UseOpenIdConnect", defaultValue: true);
+        }
+
+        /// <summary>
         /// The aud value of client assertions at the token and PAR endpoints.
         /// </summary>
         public static ClientAssertionAudience ClientAssertionAudience(this IConfiguration configuration)
@@ -404,6 +431,7 @@ namespace WebAppNetCore
             configuration.AcceptAnyServerCertificate();
             configuration.NonceLength();
             configuration.KeepSessionAfterTokenExpiry();
+            configuration.UseOpenIdConnect();
             configuration.ValidIdTokenSigningAlgorithms();
             configuration.ClientAssertionAudience();
             configuration.ClientAssertionSigningAlgorithm();
@@ -445,9 +473,18 @@ namespace WebAppNetCore
                 blocks.Add(new KeyValuePair<string, string>("DPoP proof algorithm (DPoP:SigningAlgorithm)", configuration.DPoPSigningAlgorithm()));
             }
 
-            var algorithms = configuration.ValidIdTokenSigningAlgorithms();
-            blocks.Add(new KeyValuePair<string, string>("ID token algorithms (ValidIdTokenSigningAlgorithms)",
-                algorithms.Length == 0 ? "library default" : string.Join(", ", algorithms)));
+            if (configuration.UseOpenIdConnect())
+            {
+                blocks.Add(new KeyValuePair<string, string>("OpenID Connect (UseOpenIdConnect)", "True"));
+                var algorithms = configuration.ValidIdTokenSigningAlgorithms();
+                blocks.Add(new KeyValuePair<string, string>("ID token algorithms (ValidIdTokenSigningAlgorithms)",
+                    algorithms.Length == 0 ? "library default" : string.Join(", ", algorithms)));
+            }
+            else
+            {
+                blocks.Add(new KeyValuePair<string, string>("OpenID Connect (UseOpenIdConnect)", "False: OAuth 2.0 only, without a nonce and an ID token"));
+            }
+
             if (configuration.EnableFaultInjection())
             {
                 blocks.Add(new KeyValuePair<string, string>("Fault injection (Testing:EnableFaultInjection)", "True"));
@@ -476,21 +513,41 @@ namespace WebAppNetCore
                 warnings.Add("DPoP:SendProofToParEndpoint has no effect, because PushedAuthorization is Disable.");
             }
 
-            if (configuration.EnableSessionManagement() && configuration.PushedAuthorization() != PushedAuthorizationBehavior.Disable)
+            // Without OpenID Connect, the home page has no session check iframe.
+            if (configuration.UseOpenIdConnect() && configuration.EnableSessionManagement()
+                && configuration.PushedAuthorization() != PushedAuthorizationBehavior.Disable)
             {
                 warnings.Add("EnableSessionManagement sends a direct authorization request from the session check iframe. "
                     + "It fails when the Identify connection has RequirePushedAuthorizationRequests=true.");
             }
 
+            var requestsOpenId = configuration.RequestedScopes().Contains("openid", StringComparer.Ordinal);
+            if (configuration.UseOpenIdConnect() && !requestsOpenId)
+            {
+                warnings.Add("UseOpenIdConnect is true, but the requested scopes do not have openid. The sign-in fails without an ID token. "
+                    + "Add openid to Scope, or set UseOpenIdConnect to false for an Identify connection without OpenID Connect.");
+            }
+
+            if (!configuration.UseOpenIdConnect() && !string.Equals(configuration.ResponseType(), "code", StringComparison.Ordinal))
+            {
+                warnings.Add("UseOpenIdConnect is false, but ResponseType is not code. Without OpenID Connect, the sample supports only the response type code.");
+            }
+
+            if (!configuration.UseOpenIdConnect() && requestsOpenId)
+            {
+                warnings.Add("UseOpenIdConnect is false, but the requested scopes have openid. The sample rejects a token response with an ID token. "
+                    + "Remove openid from Scope, or set UseOpenIdConnect to true for an Identify connection with OpenID Connect.");
+            }
+
             return warnings;
         }
 
-        private static bool ParseBool(IConfiguration configuration, string key)
+        private static bool ParseBool(IConfiguration configuration, string key, bool defaultValue = false)
         {
             var value = configuration[key];
             if (string.IsNullOrEmpty(value))
             {
-                return false;
+                return defaultValue;
             }
 
             if (!bool.TryParse(value, out var result))

@@ -29,17 +29,21 @@
                     Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 });
 
-        var idJsonToken = handler.ReadToken((string)idToken) as JwtSecurityToken;
-        idTokenHeader = JsonSerializer.Serialize(idJsonToken.Header, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                });
-        idTokenPayload = JsonSerializer.Serialize(idJsonToken.Payload, new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                });
+        // A session without OpenID Connect (UseOpenIdConnect=false) has no ID token.
+        if (idToken != null)
+        {
+            var idJsonToken = handler.ReadToken((string)idToken) as JwtSecurityToken;
+            idTokenHeader = JsonSerializer.Serialize(idJsonToken.Header, new System.Text.Json.JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                    });
+            idTokenPayload = JsonSerializer.Serialize(idJsonToken.Payload, new System.Text.Json.JsonSerializerOptions
+                    {
+                        WriteIndented = true,
+                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                    });
+        }
     }
 }
 
@@ -68,16 +72,19 @@
 
     <div class="alert alert-success" role="alert">
 
-        <h4 class="alert-heading">Id Token</h4>
-        <div style="word-wrap:anywhere">@idToken</div>
-        <hr>
-        <h4 class="alert-heading">Header</h4>
-        <div class="jsonDisplay">@idTokenHeader</div>
-        <hr>
-        <h4 class="alert-heading">Payload</h4>
-        <div class="jsonDisplay">@idTokenPayload</div>
-        <hr>
-        <hr>
+        @if (idToken != null)
+        {
+            <h4 class="alert-heading">Id Token</h4>
+            <div style="word-wrap:anywhere">@idToken</div>
+            <hr>
+            <h4 class="alert-heading">Header</h4>
+            <div class="jsonDisplay">@idTokenHeader</div>
+            <hr>
+            <h4 class="alert-heading">Payload</h4>
+            <div class="jsonDisplay">@idTokenPayload</div>
+            <hr>
+            <hr>
+        }
         <h4 class="alert-heading">Access Token</h4>
         <div style="word-wrap:anywhere">@accessToken</div>
         <hr>

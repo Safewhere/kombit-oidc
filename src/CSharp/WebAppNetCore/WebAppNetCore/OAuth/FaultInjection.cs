@@ -264,7 +264,7 @@ namespace WebAppNetCore.OAuth
         private static readonly Dictionary<Fault, string> ExpectedResults = new Dictionary<Fault, string>
         {
             [Fault.SkipPar] = "A direct authorization request. Expected: invalid_request when the connection requires PAR.",
-            [Fault.ExtraBrowserParameter] = "scope next to request_uri in the browser request (GET with PAR only; otherwise the sign-in does not start). Expected: an error response (verify).",
+            [Fault.ExtraBrowserParameter] = "scope next to request_uri in the browser request (GET with PAR and a configured scope only; otherwise the sign-in does not start). Expected: an error response (verify).",
             [Fault.AssertionAudienceArray] = "Client assertion aud as a JSON array. Expected: invalid_client with clientAssertion.audience=issuer.",
             [Fault.AssertionFutureIat] = "Client assertion iat 120 seconds in the future. Expected: invalid_client when clientJwt.clockSkewInSeconds is below 120.",
             [Fault.ParProofKeyMismatch] = "A PAR proof of another key than dpop_jkt. Expected: invalid_request.",
@@ -272,7 +272,7 @@ namespace WebAppNetCore.OAuth
             [Fault.WrongDPoPKey] = "A token proof of a new key. Expected: invalid_grant for a bound code.",
             [Fault.WrongHtu] = "A token proof with the authorization endpoint as htu. Expected: invalid_dpop_proof.",
             [Fault.SmallDPoPKey] = "A token proof of an RSA 1024 key. Expected: invalid_dpop_proof.",
-            [Fault.RedeemCodeTwice] = "A second redemption of the code after a successful one. Expected: invalid_grant for the second; Identify then revokes the tokens of the code, so the sign-in fails at UserInfo with invalid_token.",
+            [Fault.RedeemCodeTwice] = "A second redemption of the code after a successful one. Expected: invalid_grant for the second; Identify then revokes the tokens of the code, so the sign-in fails at UserInfo with invalid_token. With UseOpenIdConnect=false the sign-in does not call UserInfo, so Call UserInfo shows the revocation.",
             [Fault.BearerAtUserInfo] = "The Bearer scheme with a DPoP-bound token. Expected: HTTP 401 invalid_token.",
             [Fault.MissingAth] = "A UserInfo proof without ath. Expected: HTTP 401 invalid_dpop_proof.",
             [Fault.ReplayDPoPProof] = "The same UserInfo proof in two calls. Expected: HTTP 401 invalid_dpop_proof for the second call.",

@@ -16,7 +16,11 @@
     };
 }
 
-@if (User.Identity.IsAuthenticated)
+@if (User.Identity.IsAuthenticated && User.Identity.AuthenticationType == OAuthSignIn.AuthenticationType)
+{
+    <div class="alert alert-success" role="alert" id="oauthSession">Signed in with OAuth 2.0. Without an ID token, the sample does not know the user.</div>
+}
+else if (User.Identity.IsAuthenticated)
 {
     <div class="alert alert-success" role="alert"> Hello, @User.Identity.Name!</div>
 }
